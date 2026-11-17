@@ -1,4 +1,4 @@
-# build_apk.ps1 - Builds standalone CORE Command Center .apk via EAS Cloud Build
+ # build_apk.ps1 - Builds standalone CORE Command Center .apk via EAS Cloud Build
 $ErrorActionPreference = "Stop"
 
 $mobileDir = Split-Path -Parent $MyInvocation.MyCommand.Path

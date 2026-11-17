@@ -5,12 +5,17 @@
     "owner": "skaf10",
     "version": "1.0.1",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "scheme": "core",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#070A0F",
     "android": {
       "package": "com.core.commandcenter",
       "versionCode": 2,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#000000"
+      },
       "backgroundColor": "#070A0F",
       "permissions": [
         "INTERNET",
