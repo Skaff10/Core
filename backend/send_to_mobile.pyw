@@ -33,25 +33,57 @@ try {{
         pass
 
 
-def main():
-    if len(sys.argv) < 2:
-        return
+def _resolve_port() -> int:
+    env_port = os.environ.get("PORT", "").strip()
+    if env_port:
+        try:
+            p = int(env_port)
+            if 1 <= p <= 65535:
+                return p
+        except ValueError:
+            pass
 
-    raw_path = sys.argv[1].strip().strip('"')
-    if not raw_path:
-        return
+    candidates = []
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidates.append(os.path.join(local_app_data, "CoreCommandCenter", "config.json"))
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(base_dir, "config.json"))
 
-    full_path = os.path.abspath(raw_path)
+    for cfg_path in candidates:
+        if os.path.isfile(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                p = int(data.get("server_port", 8000))
+                if 1 <= p <= 65535:
+                    return p
+            except Exception:
+                pass
+    return 8000
+
+
+def push_file_to_mobile(raw_path: str) -> bool:
+    cleaned = (raw_path or "").strip().strip('"')
+    if not cleaned:
+        return False
+
+    full_path = os.path.abspath(cleaned)
     if not os.path.exists(full_path):
         ctypes.windll.user32.MessageBoxW(0, f"File does not exist:\n{full_path}", "CORE Send to Mobile", 0x10)
-        return
+        return False
 
     if os.path.isdir(full_path):
-        ctypes.windll.user32.MessageBoxW(0, "Sending entire folders is not yet supported. Please select individual files.", "CORE Send to Mobile", 0x30)
-        return
+        ctypes.windll.user32.MessageBoxW(
+            0,
+            "Sending entire folders is not yet supported. Please select individual files.",
+            "CORE Send to Mobile",
+            0x30,
+        )
+        return False
 
     filename = os.path.basename(full_path)
-    port = int(os.environ.get("PORT", "8000"))
+    port = _resolve_port()
     url = f"http://127.0.0.1:{port}/api/admin/push-to-mobile"
     payload = json.dumps({"file_path": full_path}).encode("utf-8")
 
@@ -67,17 +99,28 @@ def main():
             data = json.loads(resp.read().decode("utf-8"))
             if data.get("success"):
                 show_toast("Sending to Mobile", f"'{filename}' pushed to connected phone")
-            else:
-                show_toast("Send Failed", f"Could not queue '{filename}'")
+                return True
+            show_toast("Send Failed", f"Could not queue '{filename}'")
+            return False
     except urllib.error.URLError:
         ctypes.windll.user32.MessageBoxW(
             0,
-            "CORE Command Center is not running on your PC.\nPlease start the CORE backend server first.",
+            f"CORE Command Center is not running on your PC (port {port}).\nPlease start the CORE backend server first.",
             "CORE - Backend Offline",
             0x30,
         )
+        return False
     except Exception as exc:
         ctypes.windll.user32.MessageBoxW(0, f"Failed to send file:\n{exc}", "CORE Send to Mobile Error", 0x10)
+        return False
+
+
+def main():
+    if len(sys.argv) < 2:
+        return
+    for arg in sys.argv[1:]:
+        if arg.strip():
+            push_file_to_mobile(arg)
 
 
 if __name__ == "__main__":

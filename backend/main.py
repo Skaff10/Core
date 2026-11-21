@@ -44,6 +44,12 @@ async def lifespan(app: FastAPI):
     port = resolve_server_port()
     sync_path = ensure_sync_directories(cfg.sync_dir, cfg.sync_auto_sort)
 
+    try:
+        from install_context_menu import ensure_context_menu_healthy
+        ensure_context_menu_healthy()
+    except Exception:
+        pass
+
     await logger_bus.log(
         "INFO",
         "BOOT",

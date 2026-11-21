@@ -42,9 +42,13 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Registry]
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CoreCommandCenter"; ValueData: """{app}\{#MyAppExeName}"" --startup"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Classes\*\shell\SendToMobile"; ValueType: string; ValueName: ""; ValueData: "Send to Mobile (CORE)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\SendToMobile"; ValueType: string; ValueName: "Icon"; ValueData: "imageres.dll,-5302"
+Root: HKCU; Subkey: "Software\Classes\*\shell\SendToMobile\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --send-to-mobile ""%1"""
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--set-port {code:GetSelectedPort}"; Flags: runhidden waituntilterminated
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--install-context-menu"; Flags: runhidden waituntilterminated
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""CORE Command Center"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""CORE Command Center"" dir=in action=allow protocol=TCP localport={code:GetSelectedPort} program=""{app}\{#MyAppExeName}"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

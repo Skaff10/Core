@@ -2,12 +2,32 @@
 $ErrorActionPreference = "Stop"
 
 $backendDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$pythonw = Join-Path $backendDir ".venv\Scripts\pythonw.exe"
-if (-not (Test-Path $pythonw)) {
-    $pythonw = (Get-Command pythonw.exe -ErrorAction SilentlyContinue).Source
+
+function Test-RealPythonw($exe) {
+    if (-not $exe -or -not (Test-Path $exe)) { return $false }
+    if ($exe -like "*\WindowsApps\*") { return $false }
+    return $true
 }
-if (-not $pythonw -or -not (Test-Path $pythonw)) {
-    Write-Error "Could not locate pythonw.exe in backend\.venv\Scripts or system PATH."
+
+$candidates = @(
+    (Join-Path $backendDir ".venv\Scripts\pythonw.exe")
+)
+foreach ($v in "313", "314", "312", "311", "310") {
+    $candidates += "$env:LOCALAPPDATA\Programs\Python\Python$v\pythonw.exe"
+    $candidates += "$env:ProgramFiles\Python$v\pythonw.exe"
+}
+$candidates += (Get-Command pythonw.exe -All -ErrorAction SilentlyContinue | ForEach-Object Source)
+
+$pythonw = $null
+foreach ($c in $candidates) {
+    if (Test-RealPythonw $c) {
+        $pythonw = $c
+        break
+    }
+}
+
+if (-not $pythonw) {
+    Write-Error "Could not locate a valid pythonw.exe in backend\.venv\Scripts or system Python installations."
     exit 1
 }
 
@@ -32,6 +52,10 @@ Set-ItemProperty -Path $cmdKey -Name "(Default)" -Value $cmdString -Force
 # 2. Also register in Windows 'Send to' menu (%APPDATA%\Microsoft\Windows\SendTo)
 $sendToDir = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::SendTo)
 if (Test-Path $sendToDir) {
+    $legacyBat = Join-Path $sendToDir "Mobile (CORE).bat"
+    if (Test-Path $legacyBat) {
+        Remove-Item $legacyBat -Force -ErrorAction SilentlyContinue
+    }
     $wsh = New-Object -ComObject WScript.Shell
     $shortcutPath = Join-Path $sendToDir "Mobile (CORE).lnk"
     $shortcut = $wsh.CreateShortcut($shortcutPath)
@@ -44,5 +68,6 @@ if (Test-Path $sendToDir) {
 }
 
 Write-Host "[SUCCESS] 'Send to Mobile (CORE)' registered in Windows Context Menu!"
+Write-Host "Using Python: $pythonw"
 Write-Host "You can now right-click any file -> 'Send to Mobile (CORE)' or 'Send to' -> 'Mobile (CORE)'."
 

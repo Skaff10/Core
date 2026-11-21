@@ -8,10 +8,12 @@ if (Test-Path $regKey) {
 }
 
 $sendToDir = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::SendTo)
-$shortcutPath = Join-Path $sendToDir "Mobile (CORE).lnk"
-if (Test-Path $shortcutPath) {
-    Remove-Item -Path $shortcutPath -Force
-    Write-Host "[OK] Removed 'Send to' shortcut."
+foreach ($name in @("Mobile (CORE).lnk", "Mobile (CORE).bat")) {
+    $shortcutPath = Join-Path $sendToDir $name
+    if (Test-Path $shortcutPath) {
+        Remove-Item -Path $shortcutPath -Force
+        Write-Host "[OK] Removed 'Send to' item: $shortcutPath"
+    }
 }
 
 Write-Host "[SUCCESS] 'Send to Mobile (CORE)' uninstalled."

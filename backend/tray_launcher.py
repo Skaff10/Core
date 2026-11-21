@@ -91,11 +91,30 @@ def main():
     parser = argparse.ArgumentParser(description="CORE Command Center PC Server")
     parser.add_argument("--port", type=int, default=None, help="Override listening port for this run")
     parser.add_argument("--set-port", type=int, default=None, help="Persist default server port in config.json and exit")
+    parser.add_argument("--send-to-mobile", nargs="+", default=None, help="Push file(s) to connected mobile phone and exit")
+    parser.add_argument("--install-context-menu", action="store_true", help="Register Windows Explorer 'Send to Mobile (CORE)' menu and exit")
     parser.add_argument("--startup", action="store_true", help="Started automatically on Windows login")
     parser.add_argument("--no-tray", action="store_true", help="Run server without system tray icon")
     args = parser.parse_args()
 
+    if args.send_to_mobile:
+        from send_to_mobile import push_file_to_mobile
+        for file_arg in args.send_to_mobile:
+            push_file_to_mobile(file_arg)
+        return
+
+    if args.install_context_menu:
+        from install_context_menu import install
+        install(quiet=False)
+        return
+
     _setup_stdio_logging()
+
+    try:
+        from install_context_menu import ensure_context_menu_healthy
+        ensure_context_menu_healthy()
+    except Exception:
+        pass
 
     from core.config_manager import config_manager, resolve_server_port
 

@@ -14,6 +14,8 @@ hiddenimports = (
     + collect_submodules("pystray")
     + [
         "main",
+        "send_to_mobile",
+        "install_context_menu",
         "multipart",
         "python_multipart",
         "dotenv",
