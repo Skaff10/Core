@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -15,6 +16,7 @@ import {
   Camera,
   Database,
   Upload,
+  FolderDown,
   Eye,
   EyeOff,
   Copy,
@@ -33,6 +35,12 @@ import {
   pickAndSendToPcVault,
   SyncRunSummary,
 } from "../../services/syncTask";
+import {
+  FROM_PC_DISPLAY_FOLDER,
+  hasAllFilesStorageAccess,
+  moveFallbackFilesToFromPc,
+  requestAllFilesStorageAccess,
+} from "../../services/fileReceiver";
 import { syncLedger } from "../../services/db";
 import { CoreCard } from "../../components/ui/CoreCard";
 import { TactilePressable } from "../../components/ui/TactilePressable";
@@ -78,6 +86,8 @@ export default function SettingsScreen() {
     useState<SyncStatusResponse | null>(null);
   const [syncSummary, setSyncSummary] = useState<SyncRunSummary | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [allFilesGranted, setAllFilesGranted] = useState<boolean>(false);
+  const [saveFolderBanner, setSaveFolderBanner] = useState<string | null>(null);
 
   const loadSyncTelemetry = useCallback(
     async (
@@ -100,12 +110,37 @@ export default function SettingsScreen() {
     [pcIp, pcPort, authToken]
   );
 
+  const refreshStorageAccess = useCallback(async () => {
+    if (Platform.OS !== "android") return;
+    const granted = await hasAllFilesStorageAccess();
+    setAllFilesGranted(granted);
+    if (granted) {
+      const moved = await moveFallbackFilesToFromPc();
+      if (moved > 0) {
+        setSaveFolderBanner(
+          `Moved ${moved} waiting file(s) into ${FROM_PC_DISPLAY_FOLDER}.`
+        );
+      }
+    }
+  }, []);
+
   useEffect(() => {
     setIpInput(pcIp);
     setPortInput(pcPort);
     setTokenInput(authToken);
     loadSyncTelemetry();
-  }, [pcIp, pcPort, authToken, loadSyncTelemetry]);
+    refreshStorageAccess();
+  }, [pcIp, pcPort, authToken, loadSyncTelemetry, refreshStorageAccess]);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        refreshStorageAccess();
+      }
+    });
+    return () => sub.remove();
+  }, [refreshStorageAccess]);
 
   const trimmedIp = ipInput.trim();
   const parsedPort = Number(portInput.trim());
@@ -224,6 +259,14 @@ export default function SettingsScreen() {
     } finally {
       setSyncingMedia(false);
       setSyncProgressText(null);
+    }
+  };
+
+  const handleEnableFromPcAccess = async () => {
+    setSaveFolderBanner(null);
+    const ok = await requestAllFilesStorageAccess();
+    if (ok) {
+      await refreshStorageAccess();
     }
   };
 
@@ -491,7 +534,42 @@ export default function SettingsScreen() {
                 <Upload size={15} color={CORE_COLORS.cyan} />
                 Pick & Send Any Files
               </GlassButton>
+
+              {Platform.OS === "android" && (
+                <>
+                  <View style={styles.vaultPathBox}>
+                    <FolderDown size={14} color={CORE_COLORS.teal} />
+                    <Text style={styles.vaultPathText} numberOfLines={2}>
+                      PC → Mobile: {allFilesGranted ? FROM_PC_DISPLAY_FOLDER : "Internal Storage/Download/From Pc"}
+                    </Text>
+                    <GlassBadge dot tone={allFilesGranted ? "green" : "orange"}>
+                      {allFilesGranted ? "From Pc Ready" : "Fallback"}
+                    </GlassBadge>
+                  </View>
+
+                  {!allFilesGranted && (
+                    <GlassButton
+                      variant="soft"
+                      size="md"
+                      style={styles.fullWidthBtn}
+                      onPress={handleEnableFromPcAccess}
+                    >
+                      <FolderDown size={15} color={CORE_COLORS.teal} />
+                      Enable &apos;Internal Storage/From Pc&apos; Access
+                    </GlassButton>
+                  )}
+                </>
+              )}
             </View>
+
+            {saveFolderBanner && (
+              <GlassAlert
+                tone="success"
+                onDismiss={() => setSaveFolderBanner(null)}
+              >
+                {saveFolderBanner}
+              </GlassAlert>
+            )}
 
             {syncSummary && (
               <GlassAlert

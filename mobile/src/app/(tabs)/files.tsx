@@ -11,10 +11,9 @@ import {
   RefreshControl,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { File, Directory, Paths } from "expo-file-system";
-import { Asset } from "expo-media-library";
+import { File, Paths } from "expo-file-system";
+import { Asset, getPermissionsAsync, requestPermissionsAsync } from "expo-media-library";
 import * as Sharing from "expo-sharing";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   HardDrive,
   ArrowUpLeft,
@@ -36,6 +35,12 @@ import {
   RemoteFileEntry,
 } from "../../services/api";
 import { pickAndSendToPcVault } from "../../services/syncTask";
+import {
+  FROM_PC_DISPLAY_FOLDER,
+  normalizeFileUri,
+  sanitizeFilename,
+  saveLocalFileToFromPc,
+} from "../../services/fileReceiver";
 import { CoreCard } from "../../components/ui/CoreCard";
 import { TactilePressable } from "../../components/ui/TactilePressable";
 import { GlassSurface } from "../../components/glassyui/glass-surface";
@@ -52,8 +57,6 @@ import {
 } from "../../components/glassyui/glass-sheet";
 import { CORE_COLORS, CORE_RADIUS, CORE_SPACING } from "../../theme/tokens";
 import { CORE_TYPOGRAPHY } from "../../theme/typography";
-
-const ANDROID_SAVE_DIR_KEY = "@core/android_download_dir_uri";
 
 interface UploadProgressState {
   statusText: string;
@@ -99,13 +102,6 @@ export default function FilesScreen() {
     ok: boolean;
     text: string;
   } | null>(null);
-  const [savedPhoneDirUri, setSavedPhoneDirUri] = useState<string | null>(null);
-
-  useEffect(() => {
-    AsyncStorage.getItem(ANDROID_SAVE_DIR_KEY)
-      .then((uri) => setSavedPhoneDirUri(uri))
-      .catch(() => {});
-  }, []);
 
   const loadRoots = useCallback(async () => {
     setLoading(true);
@@ -239,21 +235,15 @@ export default function FilesScreen() {
       authToken,
       file.path
     );
-    const encodedSafeName = encodeURIComponent(file.name.replace(/[\\/]/g, "_"));
-    const cacheTarget = new File(Paths.cache, encodedSafeName);
+    const safeName = sanitizeFilename(file.name);
+    const cacheTarget = new File(Paths.cache, safeName);
     const downloaded = await File.downloadFileAsync(remoteUrl, cacheTarget, {
       idempotent: true,
     });
-    const normalizedUri = downloaded.uri.startsWith("file:///")
-      ? downloaded.uri
-      : downloaded.uri.replace(/^file:\/*/, "file:///");
-    return new File(normalizedUri);
+    return new File(normalizeFileUri(downloaded.uri));
   };
 
-  const handleSaveToPhoneFolder = async (
-    file: RemoteFileEntry,
-    forcePickFolder: boolean = false
-  ) => {
+  const handleSaveToPhoneFolder = async (file: RemoteFileEntry) => {
     const remoteUrl = CoreApiClient.buildFileStreamUrl(
       pcIp,
       pcPort,
@@ -274,41 +264,16 @@ export default function FilesScreen() {
     setDownloadStatus({ ok: true, text: "Downloading from PC..." });
     try {
       const localFile = await fetchPcFileToCache(file);
-
-      let dirUri = forcePickFolder ? null : savedPhoneDirUri;
-      if (!dirUri) {
-        setDownloadStatus({
-          ok: true,
-          text: "Select a destination folder on your phone (e.g. Downloads)...",
-        });
-        const pickedDir = await Directory.pickDirectoryAsync();
-        dirUri = pickedDir.uri;
-        await AsyncStorage.setItem(ANDROID_SAVE_DIR_KEY, dirUri);
-        setSavedPhoneDirUri(dirUri);
-      }
-
-      try {
-        const destDir = new Directory(dirUri);
-        await localFile.copy(destDir, { overwrite: true });
-      } catch {
-        const pickedDir = await Directory.pickDirectoryAsync();
-        dirUri = pickedDir.uri;
-        await AsyncStorage.setItem(ANDROID_SAVE_DIR_KEY, dirUri);
-        setSavedPhoneDirUri(dirUri);
-        await localFile.copy(pickedDir, { overwrite: true });
-      }
+      const safeName = sanitizeFilename(file.name);
+      const saved = await saveLocalFileToFromPc(localFile, safeName);
 
       setDownloadStatus({
         ok: true,
-        text: `Saved to phone folder: ${file.name}`,
+        text: `Saved to ${saved.displayPath}`,
       });
     } catch (err: any) {
       const msg = String(err?.message || "Save failed");
-      if (msg.toLowerCase().includes("cancel")) {
-        setDownloadStatus({ ok: false, text: "Folder selection canceled" });
-      } else {
-        setDownloadStatus({ ok: false, text: `Save failed: ${msg}` });
-      }
+      setDownloadStatus({ ok: false, text: `Save failed: ${msg}` });
     } finally {
       setDownloading(false);
     }
@@ -318,6 +283,13 @@ export default function FilesScreen() {
     setDownloading(true);
     setDownloadStatus({ ok: true, text: "Saving to phone gallery..." });
     try {
+      const perm = await getPermissionsAsync();
+      if (!perm.granted) {
+        const req = await requestPermissionsAsync();
+        if (!req.granted) {
+          throw new Error("Media library permission denied");
+        }
+      }
       const localFile = await fetchPcFileToCache(file);
       await Asset.create(localFile.uri);
       setDownloadStatus({
@@ -729,7 +701,7 @@ export default function FilesScreen() {
                 <GlassButton
                   variant="prominent"
                   style={styles.sheetActionFlex}
-                  onPress={() => handleSaveToPhoneFolder(selectedFile, false)}
+                  onPress={() => handleSaveToPhoneFolder(selectedFile)}
                   disabled={downloading}
                 >
                   <Download size={15} color="#FFFFFF" />
@@ -748,17 +720,11 @@ export default function FilesScreen() {
               </View>
 
               {Platform.OS !== "web" && (
-                <TactilePressable
-                  onPress={() => handleSaveToPhoneFolder(selectedFile, true)}
-                  disabled={downloading}
-                  style={styles.folderChangeRow}
-                >
+                <View style={styles.folderChangeRow}>
                   <Text style={styles.folderChangeText}>
-                    {savedPhoneDirUri
-                      ? "Change destination folder"
-                      : "First save will prompt for a phone folder (e.g. Downloads)"}
+                    Saves to {FROM_PC_DISPLAY_FOLDER}
                   </Text>
-                </TactilePressable>
+                </View>
               )}
             </ScrollView>
           )}

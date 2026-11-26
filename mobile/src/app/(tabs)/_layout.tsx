@@ -1,5 +1,5 @@
 import React, { useEffect, useCallback, useState } from "react";
-import { View, StyleSheet } from "react-native";
+import { AppState, Platform, View, StyleSheet } from "react-native";
 import { Tabs } from "expo-router";
 import * as Notifications from "expo-notifications";
 import { CheckCircle2, AlertCircle } from "lucide-react-native";
@@ -7,7 +7,14 @@ import { useForegroundWebSocket, LaunchNotificationEvent } from "../../services/
 import { agentSocket } from "../../services/agentSocket";
 import { useConnectionStore } from "../../store/useConnectionStore";
 import { registerSixHourCameraSync } from "../../services/syncTask";
-import { onIncomingFileReceived, ReceivedFileResult } from "../../services/fileReceiver";
+import {
+  hasAllFilesStorageAccess,
+  moveFallbackFilesToFromPc,
+  onIncomingFileReceived,
+  requestAllFilesStorageAccess,
+  ReceivedFileResult,
+} from "../../services/fileReceiver";
+import { GlassButton } from "../../components/glassyui/glass-button";
 import { GlassBackdrop } from "../../components/glassyui/glass-backdrop";
 import {
   GlassToast,
@@ -44,14 +51,31 @@ export default function TabLayout() {
     Notifications.requestPermissionsAsync().catch(() => {});
     registerSixHourCameraSync().catch(() => {});
 
+    const syncFallbackFiles = async () => {
+      if (Platform.OS !== "android") return;
+      const granted = await hasAllFilesStorageAccess();
+      if (granted) {
+        await moveFallbackFilesToFromPc().catch(() => {});
+      }
+    };
+
+    syncFallbackFiles();
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        syncFallbackFiles();
+      }
+    });
+
     const unsubscribe = onIncomingFileReceived((result) => {
       setTransferBanner(result);
 
       Notifications.scheduleNotificationAsync({
         content: {
-          title: result.ok ? "File Received from PC" : "File Transfer Failed",
+          title: result.ok
+            ? "File Received from PC"
+            : "File Transfer Failed",
           body: result.ok
-            ? `${result.filename} -> Saved to ${result.destination}`
+            ? `${result.filename}\nSaved to: ${result.destination}`
             : `Failed to receive ${result.filename}: ${result.error}`,
         },
         trigger: null,
@@ -59,6 +83,7 @@ export default function TabLayout() {
     });
 
     return () => {
+      appStateSub.remove();
       unsubscribe();
     };
   }, []);
@@ -90,7 +115,7 @@ export default function TabLayout() {
           onOpenChange={(open) => {
             if (!open) setTransferBanner(null);
           }}
-          duration={5000}
+          duration={transferBanner.needsAllFilesAccess ? 10000 : 5000}
         >
           <View style={styles.toastRow}>
             {transferBanner.ok ? (
@@ -104,9 +129,22 @@ export default function TabLayout() {
               </GlassToastTitle>
               <GlassToastDescription>
                 {transferBanner.ok
-                  ? `${transferBanner.filename} → ${transferBanner.destination}`
+                  ? `${transferBanner.filename}\nSaved to: ${transferBanner.destination}`
                   : `${transferBanner.filename}: ${transferBanner.error}`}
               </GlassToastDescription>
+              {transferBanner.needsAllFilesAccess && (
+                <View style={{ marginTop: 8 }}>
+                  <GlassButton
+                    variant="prominent"
+                    size="sm"
+                    onPress={async () => {
+                      await requestAllFilesStorageAccess();
+                    }}
+                  >
+                    Allow &apos;From Pc&apos; Folder Access
+                  </GlassButton>
+                </View>
+              )}
             </View>
           </View>
           <GlassToastClose />

@@ -1,16 +1,42 @@
-import { Platform } from "react-native";
-import { File, Directory, Paths } from "expo-file-system";
-import { Asset } from "expo-media-library";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { NativeModules, PermissionsAndroid, Platform } from "react-native";
+import { File, Paths } from "expo-file-system";
 import { CoreApiClient, PendingTransfer } from "./api";
 
-export const ANDROID_SAVE_DIR_KEY = "@core/android_download_dir_uri";
+export const FROM_PC_FOLDER_NAME = "From Pc";
+export const FROM_PC_DISPLAY_FOLDER = "Internal Storage/From Pc";
+
+interface CorePublicStorageNative {
+  hasAllFilesAccess(): Promise<boolean>;
+  requestAllFilesAccess(): Promise<boolean>;
+  saveFileToFromPc(
+    sourcePath: string,
+    filename: string,
+    mimeType?: string | null,
+    folderName?: string | null
+  ): Promise<{
+    ok: boolean;
+    path: string;
+    folderDisplay: string;
+    displayPath: string;
+    filename: string;
+    usedFallback: boolean;
+    needsAllFilesAccess: boolean;
+  }>;
+  moveFallbackFilesToFromPc(folderName?: string | null): Promise<number>;
+}
+
+const CorePublicStorage = NativeModules.CorePublicStorage as
+  | CorePublicStorageNative
+  | undefined;
 
 export interface ReceivedFileResult {
   ok: boolean;
   filename: string;
   destination: string;
   error?: string;
+  savedPath?: string;
+  needsAllFilesAccess?: boolean;
+  usedFallback?: boolean;
 }
 
 export type IncomingFileCallback = (result: ReceivedFileResult) => void;
@@ -32,16 +58,83 @@ function notifyListeners(result: ReceivedFileResult) {
   });
 }
 
-async function saveToDocumentFolder(localFile: File): Promise<string> {
-  const dirUri = await AsyncStorage.getItem(ANDROID_SAVE_DIR_KEY);
-  if (dirUri) {
-    try {
-      const destDir = new Directory(dirUri);
-      await localFile.copy(destDir, { overwrite: true });
-      return "Phone Folder";
-    } catch {}
+export function sanitizeFilename(name: string): string {
+  const cleaned = (name || "file")
+    .replace(/[\\/:*?"<>|]/g, "_")
+    .trim();
+  return cleaned || `file_${Date.now()}`;
+}
+
+export function normalizeFileUri(uri: string): string {
+  return uri.startsWith("file:///") ? uri : uri.replace(/^file:\/*/, "file:///");
+}
+
+export async function hasAllFilesStorageAccess(): Promise<boolean> {
+  if (Platform.OS !== "android") return false;
+  if (!CorePublicStorage?.hasAllFilesAccess) return false;
+  try {
+    return await CorePublicStorage.hasAllFilesAccess();
+  } catch {
+    return false;
   }
-  return "App Storage";
+}
+
+export async function requestAllFilesStorageAccess(): Promise<boolean> {
+  if (Platform.OS !== "android") return false;
+  if (typeof Platform.Version === "number" && Platform.Version < 30) {
+    try {
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE
+      );
+      return granted === PermissionsAndroid.RESULTS.GRANTED;
+    } catch {
+      return false;
+    }
+  }
+  if (!CorePublicStorage?.requestAllFilesAccess) return false;
+  try {
+    return await CorePublicStorage.requestAllFilesAccess();
+  } catch {
+    return false;
+  }
+}
+
+export async function moveFallbackFilesToFromPc(): Promise<number> {
+  if (Platform.OS !== "android") return 0;
+  if (!CorePublicStorage?.moveFallbackFilesToFromPc) return 0;
+  try {
+    return await CorePublicStorage.moveFallbackFilesToFromPc(FROM_PC_FOLDER_NAME);
+  } catch {
+    return 0;
+  }
+}
+
+export async function saveLocalFileToFromPc(
+  localFile: File,
+  safeName: string,
+  mimeType?: string
+): Promise<{
+  ok: boolean;
+  path: string;
+  folderDisplay: string;
+  displayPath: string;
+  filename: string;
+  usedFallback: boolean;
+  needsAllFilesAccess: boolean;
+}> {
+  if (!CorePublicStorage?.saveFileToFromPc) {
+    throw new Error("Native public storage module is unavailable in this build");
+  }
+  const saved = await CorePublicStorage.saveFileToFromPc(
+    localFile.uri,
+    safeName,
+    mimeType || "application/octet-stream",
+    FROM_PC_FOLDER_NAME
+  );
+  try {
+    localFile.delete();
+  } catch {}
+  return saved;
 }
 
 export async function processIncomingTransfer(
@@ -80,34 +173,29 @@ export async function processIncomingTransfer(
   }
 
   try {
-    const encodedSafeName = encodeURIComponent(transfer.filename.replace(/[\\/]/g, "_"));
-    const cacheTarget = new File(Paths.cache, encodedSafeName);
+    const safeName = sanitizeFilename(transfer.filename);
+    const cacheTarget = new File(Paths.cache, safeName);
     const downloaded = await File.downloadFileAsync(downloadUrl, cacheTarget, {
       idempotent: true,
       headers: CoreApiClient.authOnlyHeaders(token),
     });
-    const normalizedUri = downloaded.uri.startsWith("file:///")
-      ? downloaded.uri
-      : downloaded.uri.replace(/^file:\/*/, "file:///");
-    const localFile = new File(normalizedUri);
+    const localFile = new File(normalizeFileUri(downloaded.uri));
 
-    let destination = "Phone Storage";
-    if (transfer.category === "photo" || transfer.category === "video") {
-      try {
-        await Asset.create(localFile.uri);
-        destination = "Android Gallery";
-      } catch (galleryErr) {
-        destination = await saveToDocumentFolder(localFile);
-      }
-    } else {
-      destination = await saveToDocumentFolder(localFile);
+    if (!localFile.exists || (transfer.file_size > 0 && (localFile.size ?? 0) === 0)) {
+      throw new Error("Downloaded file is empty or missing");
     }
 
+    const saved = await saveLocalFileToFromPc(localFile, safeName, transfer.mime_type);
+
     await CoreApiClient.acknowledgeTransfer(ip, port, token, transfer.transfer_id);
+
     const res: ReceivedFileResult = {
       ok: true,
-      filename: transfer.filename,
-      destination,
+      filename: saved.filename || transfer.filename,
+      destination: saved.folderDisplay,
+      savedPath: saved.path,
+      usedFallback: saved.usedFallback,
+      needsAllFilesAccess: saved.needsAllFilesAccess,
     };
     notifyListeners(res);
     return res;
@@ -116,7 +204,7 @@ export async function processIncomingTransfer(
       ok: false,
       filename: transfer.filename,
       destination: "Failed",
-      error: err?.message,
+      error: err?.message || "Download failed",
     };
     notifyListeners(res);
     return res;
@@ -140,4 +228,3 @@ export async function checkAndFetchPendingTransfers(
     return [];
   }
 }
-
